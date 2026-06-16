@@ -1,0 +1,217 @@
+import { Router, type IRouter } from "express";
+import { db } from "@workspace/db";
+import {
+  productsTable,
+  categoriesTable,
+  priceListingsTable,
+  storesTable,
+} from "@workspace/db";
+import { eq, sql, ilike, and, inArray } from "drizzle-orm";
+import {
+  ListProductsQueryParams,
+  GetProductParams,
+  CompareProductsQueryParams,
+} from "@workspace/api-zod";
+
+const router: IRouter = Router();
+
+router.get("/products", async (req, res): Promise<void> => {
+  const parsed = ListProductsQueryParams.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+
+  const {
+    category,
+    store,
+    search,
+    sortBy = "name",
+    sortOrder = "asc",
+    page = 1,
+    limit = 24,
+    inStockOnly,
+  } = parsed.data;
+
+  const offset = (page - 1) * limit;
+
+  const subquery = db
+    .select({
+      productId: priceListingsTable.productId,
+      minPrice: sql<number>`MIN(CAST(${priceListingsTable.price} AS NUMERIC))`.as("min_price"),
+      maxPrice: sql<number>`MAX(CAST(${priceListingsTable.price} AS NUMERIC))`.as("max_price"),
+      listingCount: sql<number>`COUNT(*)`.as("listing_count"),
+      bestStoreId: sql<number>`(
+        SELECT store_id FROM price_listings pl2
+        WHERE pl2.product_id = ${priceListingsTable.productId}
+        ORDER BY CAST(pl2.price AS NUMERIC) ASC
+        LIMIT 1
+      )`.as("best_store_id"),
+    })
+    .from(priceListingsTable)
+    .where(
+      inStockOnly ? eq(priceListingsTable.inStock, true) : undefined
+    )
+    .groupBy(priceListingsTable.productId)
+    .as("price_agg");
+
+  let conditions = [];
+
+  if (category) {
+    const cat = await db.query.categoriesTable.findFirst({
+      where: eq(categoriesTable.slug, category),
+    });
+    if (cat) {
+      conditions.push(eq(productsTable.categoryId, cat.id));
+    }
+  }
+
+  if (search) {
+    conditions.push(ilike(productsTable.name, `%${search}%`));
+  }
+
+  const baseWhere = conditions.length > 0 ? and(...conditions) : undefined;
+
+  const [{ count }] = await db
+    .select({ count: sql<number>`COUNT(*)` })
+    .from(productsTable)
+    .innerJoin(subquery, eq(productsTable.id, subquery.productId))
+    .where(baseWhere);
+
+  let query = db
+    .select({
+      id: productsTable.id,
+      name: productsTable.name,
+      categoryId: productsTable.categoryId,
+      categoryName: categoriesTable.name,
+      imageUrl: productsTable.imageUrl,
+      minPrice: subquery.minPrice,
+      maxPrice: subquery.maxPrice,
+      listingCount: subquery.listingCount,
+      bestStoreId: subquery.bestStoreId,
+    })
+    .from(productsTable)
+    .innerJoin(subquery, eq(productsTable.id, subquery.productId))
+    .innerJoin(categoriesTable, eq(productsTable.categoryId, categoriesTable.id))
+    .where(baseWhere)
+    .limit(limit)
+    .offset(offset);
+
+  const rows = await query;
+
+  const storeIds = rows.map((r) => r.bestStoreId).filter(Boolean) as number[];
+  const storeMap: Record<number, { slug: string; name: string }> = {};
+  if (storeIds.length > 0) {
+    const stores = await db
+      .select({ id: storesTable.id, slug: storesTable.slug, name: storesTable.name })
+      .from(storesTable)
+      .where(inArray(storesTable.id, storeIds));
+    for (const s of stores) storeMap[s.id] = s;
+  }
+
+  const products = rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    categoryId: r.categoryId,
+    categoryName: r.categoryName,
+    imageUrl: r.imageUrl ?? null,
+    minPrice: r.minPrice ?? null,
+    maxPrice: r.maxPrice ?? null,
+    listingCount: Number(r.listingCount),
+    bestStoreSlug: r.bestStoreId ? (storeMap[r.bestStoreId]?.slug ?? null) : null,
+    bestStoreName: r.bestStoreId ? (storeMap[r.bestStoreId]?.name ?? null) : null,
+  }));
+
+  res.json({
+    products,
+    total: Number(count),
+    page,
+    limit,
+  });
+});
+
+router.get("/products/compare", async (req, res): Promise<void> => {
+  const parsed = CompareProductsQueryParams.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+
+  const ids = parsed.data.ids
+    .split(",")
+    .map((id) => parseInt(id.trim(), 10))
+    .filter((id) => !isNaN(id));
+
+  if (ids.length === 0) {
+    res.json([]);
+    return;
+  }
+
+  const results = await Promise.all(ids.map((id) => getProductDetail(id)));
+  res.json(results.filter(Boolean));
+});
+
+router.get("/products/:id", async (req, res): Promise<void> => {
+  const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const parsed = GetProductParams.safeParse({ id: raw });
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid product ID" });
+    return;
+  }
+
+  const product = await getProductDetail(parsed.data.id);
+  if (!product) {
+    res.status(404).json({ error: "Product not found" });
+    return;
+  }
+
+  res.json(product);
+});
+
+async function getProductDetail(id: number) {
+  const product = await db.query.productsTable.findFirst({
+    where: eq(productsTable.id, id),
+  });
+
+  if (!product) return null;
+
+  const category = await db.query.categoriesTable.findFirst({
+    where: eq(categoriesTable.id, product.categoryId),
+  });
+
+  const listings = await db
+    .select({
+      storeId: storesTable.id,
+      storeName: storesTable.name,
+      storeSlug: storesTable.slug,
+      price: priceListingsTable.price,
+      originalPrice: priceListingsTable.originalPrice,
+      url: priceListingsTable.url,
+      inStock: priceListingsTable.inStock,
+      scrapedAt: priceListingsTable.scrapedAt,
+    })
+    .from(priceListingsTable)
+    .innerJoin(storesTable, eq(priceListingsTable.storeId, storesTable.id))
+    .where(eq(priceListingsTable.productId, id))
+    .orderBy(priceListingsTable.price);
+
+  return {
+    id: product.id,
+    name: product.name,
+    categoryId: product.categoryId,
+    categoryName: category?.name ?? "Sin categoría",
+    imageUrl: product.imageUrl ?? null,
+    listings: listings.map((l) => ({
+      storeId: l.storeId,
+      storeName: l.storeName,
+      storeSlug: l.storeSlug,
+      price: parseFloat(l.price),
+      originalPrice: l.originalPrice ? parseFloat(l.originalPrice) : null,
+      url: l.url,
+      inStock: l.inStock,
+      scrapedAt: l.scrapedAt.toISOString(),
+    })),
+  };
+}
+
+export default router;

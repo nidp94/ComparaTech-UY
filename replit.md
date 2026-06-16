@@ -1,6 +1,6 @@
-# [Project name]
+# TechPrecio UY
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+Comparador de precios de productos informáticos en Uruguay. Obtiene precios diariamente de 4 tiendas y permite comparar, filtrar y ordenar productos.
 
 ## Run & Operate
 
@@ -19,18 +19,40 @@ _Replace the heading above with the project's name, and this line with one sente
 - Validation: Zod (`zod/v4`), `drizzle-zod`
 - API codegen: Orval (from OpenAPI spec)
 - Build: esbuild (CJS bundle)
+- Scraping: axios + cheerio
+- Scheduling: node-cron (daily at 03:00 Montevideo time)
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+- DB schema: `lib/db/src/schema/` — stores, categories, products, price_listings, scrape_jobs
+- API contracts: `lib/api-spec/openapi.yaml`
+- Scrapers: `artifacts/api-server/src/lib/scraper/` — one file per store + runner + utils
+- API routes: `artifacts/api-server/src/routes/` — products, categories, stores, scrape, stats
+- Frontend: `artifacts/price-compare/src/` — React + Vite
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- Each store has a dedicated scraper file (thot.ts, banifox.ts, pcstore.ts, pccompu.ts)
+- Products are deduplicated by normalized name (lowercase, no accents, no special chars)
+- Price listings are upserted per product+store pair so each store has at most one current price per product
+- Daily scrape runs at 03:00 Montevideo time via node-cron; can also be triggered manually from /admin/scrape
+- Prices stored as PostgreSQL NUMERIC to avoid floating-point issues
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+- Home dashboard: stats + best deals
+- Catalog: full product list with category filter, search, sort by price
+- Product detail: price comparison table across all stores with direct links
+- Compare: side-by-side comparison of up to 4 products
+- Stores: directory of all tracked stores with scrape status
+- Admin/Scrape: manual scrape trigger + status monitor
+
+## Stores tracked
+
+- Thot Computacion — https://thotcomputacion.com.uy
+- Banifox — https://www.banifox.com
+- PC Store — https://pcstore.com.uy
+- PC Compu — https://www.pccompu.com.uy
 
 ## User preferences
 
@@ -38,7 +60,9 @@ _Populate as you build — explicit user instructions worth remembering across s
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+- Scrapers use CSS selectors that may need updating if stores redesign their sites
+- `pnpm --filter @workspace/db run push` before running after schema changes
+- Run codegen after every OpenAPI spec change: `pnpm --filter @workspace/api-spec run codegen`
 
 ## Pointers
 

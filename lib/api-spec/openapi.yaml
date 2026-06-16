@@ -3,13 +3,21 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Price comparison API for Uruguayan tech stores
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: products
+    description: Product operations
+  - name: categories
+    description: Category operations
+  - name: stores
+    description: Store operations
+  - name: scrape
+    description: Scraping operations
 paths:
   /healthz:
     get:
@@ -24,6 +32,177 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /products:
+    get:
+      operationId: listProducts
+      tags: [products]
+      summary: List products with prices
+      parameters:
+        - name: category
+          in: query
+          schema:
+            type: string
+        - name: store
+          in: query
+          schema:
+            type: string
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [name, minPrice, maxPrice, priceCount]
+        - name: sortOrder
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+        - name: inStockOnly
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: List of products
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductListResponse"
+
+  /products/{id}:
+    get:
+      operationId: getProduct
+      tags: [products]
+      summary: Get a product with all its prices across stores
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Product detail with all prices
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductDetail"
+        "404":
+          description: Product not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /products/compare:
+    get:
+      operationId: compareProducts
+      tags: [products]
+      summary: Compare multiple products by IDs
+      parameters:
+        - name: ids
+          in: query
+          required: true
+          schema:
+            type: string
+            description: Comma-separated product IDs
+      responses:
+        "200":
+          description: Array of products with full price data
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProductDetail"
+
+  /categories:
+    get:
+      operationId: listCategories
+      tags: [categories]
+      summary: List all product categories
+      responses:
+        "200":
+          description: List of categories
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Category"
+
+  /stores:
+    get:
+      operationId: listStores
+      tags: [stores]
+      summary: List all stores with scrape status
+      responses:
+        "200":
+          description: List of stores
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Store"
+
+  /scrape/status:
+    get:
+      operationId: getScrapeStatus
+      tags: [scrape]
+      summary: Get the latest scrape job status
+      responses:
+        "200":
+          description: Scrape status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScrapeStatus"
+
+  /scrape/trigger:
+    post:
+      operationId: triggerScrape
+      tags: [scrape]
+      summary: Manually trigger a scrape of all stores
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScrapeInput"
+      responses:
+        "202":
+          description: Scrape started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScrapeStatus"
+
+  /stats/summary:
+    get:
+      operationId: getStatsSummary
+      tags: [products]
+      summary: Get dashboard summary stats
+      responses:
+        "200":
+          description: Summary stats
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatsSummary"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +213,184 @@ components:
       required:
         - status
 
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error
+
+    Store:
+      type: object
+      required: [id, name, url, slug, lastScrapedAt, productCount]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        url:
+          type: string
+        slug:
+          type: string
+        logoUrl:
+          type: ["string", "null"]
+        lastScrapedAt:
+          type: ["string", "null"]
+        productCount:
+          type: integer
+
+    Category:
+      type: object
+      required: [id, name, slug, productCount]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        slug:
+          type: string
+        productCount:
+          type: integer
+
+    PriceListing:
+      type: object
+      required: [storeId, storeName, storeSlug, price, url, inStock, scrapedAt]
+      properties:
+        storeId:
+          type: integer
+        storeName:
+          type: string
+        storeSlug:
+          type: string
+        price:
+          type: number
+        originalPrice:
+          type: ["number", "null"]
+        url:
+          type: string
+        inStock:
+          type: boolean
+        scrapedAt:
+          type: string
+
+    Product:
+      type: object
+      required: [id, name, categoryId, categoryName, minPrice, maxPrice, listingCount, imageUrl]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        categoryId:
+          type: integer
+        categoryName:
+          type: string
+        imageUrl:
+          type: ["string", "null"]
+        minPrice:
+          type: ["number", "null"]
+        maxPrice:
+          type: ["number", "null"]
+        listingCount:
+          type: integer
+        bestStoreSlug:
+          type: ["string", "null"]
+        bestStoreName:
+          type: ["string", "null"]
+
+    ProductDetail:
+      type: object
+      required: [id, name, categoryId, categoryName, listings]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        categoryId:
+          type: integer
+        categoryName:
+          type: string
+        imageUrl:
+          type: ["string", "null"]
+        listings:
+          type: array
+          items:
+            $ref: "#/components/schemas/PriceListing"
+
+    ProductListResponse:
+      type: object
+      required: [products, total, page, limit]
+      properties:
+        products:
+          type: array
+          items:
+            $ref: "#/components/schemas/Product"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+
+    ScrapeStatus:
+      type: object
+      required: [id, status, startedAt, storeResults]
+      properties:
+        id:
+          type: integer
+        status:
+          type: string
+          enum: [pending, running, completed, failed]
+        startedAt:
+          type: string
+        completedAt:
+          type: ["string", "null"]
+        storeResults:
+          type: array
+          items:
+            $ref: "#/components/schemas/StoreScrapResult"
+        totalProducts:
+          type: ["integer", "null"]
+        errors:
+          type: ["string", "null"]
+
+    StoreScrapResult:
+      type: object
+      required: [storeId, storeName, status, productsFound]
+      properties:
+        storeId:
+          type: integer
+        storeName:
+          type: string
+        status:
+          type: string
+          enum: [pending, running, completed, failed]
+        productsFound:
+          type: integer
+        error:
+          type: ["string", "null"]
+
+    ScrapeInput:
+      type: object
+      properties:
+        storeSlug:
+          type: string
+          description: Optional - scrape only a specific store
+
+    StatsSummary:
+      type: object
+      required: [totalProducts, totalStores, totalCategories, lastScrapeAt, cheapestProducts]
+      properties:
+        totalProducts:
+          type: integer
+        totalStores:
+          type: integer
+        totalCategories:
+          type: integer
+        lastScrapeAt:
+          type: ["string", "null"]
+        cheapestProducts:
+          type: array
+          items:
+            $ref: "#/components/schemas/Product"
