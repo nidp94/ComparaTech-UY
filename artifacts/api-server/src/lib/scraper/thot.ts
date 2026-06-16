@@ -12,12 +12,12 @@ async function scrapeCategory(
   let page = 1;
   let hasMore = true;
 
-  while (hasMore && page <= 20) {
+  while (hasMore && page <= 30) {
     try {
-      const url = page === 1 ? categoryUrl : `${categoryUrl}?page=${page}`;
+      const url = page === 1 ? categoryUrl : `${categoryUrl}?paged=${page}`;
       const $ = await fetchHtml(url);
 
-      const productEls = $(".product-miniature, .js-product-miniature, article.product-miniature");
+      const productEls = $("li.product-col, li.product");
       if (productEls.length === 0) {
         hasMore = false;
         break;
@@ -25,33 +25,33 @@ async function scrapeCategory(
 
       productEls.each((_, el) => {
         const $el = $(el);
-        const name = $el.find(".product-title, h3.product-title a, .product-title a").first().text().trim();
-        const priceStr = $el.find(".price, .product-price-and-shipping .price").first().text().trim();
-        const oldPriceStr = $el.find(".regular-price, .old-price").first().text().trim();
-        const href = $el.find("a").first().attr("href") || "";
-        const imgSrc = $el.find("img").first().attr("data-src") || $el.find("img").first().attr("src") || "";
-        const outOfStock = $el.find(".product-unavailable, .out-of-stock, [class*='unavailable']").length > 0;
+        const isOutOfStock = $el.hasClass("outofstock");
+        const name = $el.find("h3.woocommerce-loop-product__title").first().text().trim();
+        const href = $el.find("a.product-loop-title").first().attr("href") || "";
+        const imgSrc = $el.find("img[data-src]").first().attr("data-src") || $el.find("img").first().attr("src") || "";
+        const priceText = $el.find("span.woocommerce-Price-amount bdi").first().text().trim();
+        const oldPriceText = $el.find("del span.woocommerce-Price-amount bdi").first().text().trim();
 
-        const price = parsePrice(priceStr);
-        if (name && price && price > 0) {
+        const price = parsePrice(priceText);
+        if (name && href && price && price > 0) {
           products.push({
             name,
             price,
-            originalPrice: oldPriceStr ? parsePrice(oldPriceStr) ?? undefined : undefined,
+            originalPrice: oldPriceText ? parsePrice(oldPriceText) ?? undefined : undefined,
             url: href.startsWith("http") ? href : `${BASE_URL}${href}`,
             imageUrl: imgSrc.startsWith("http") ? imgSrc : imgSrc ? `${BASE_URL}${imgSrc}` : undefined,
             categoryName,
-            inStock: !outOfStock,
+            inStock: !isOutOfStock,
           });
         }
       });
 
-      const nextPage = $(".next, a[rel='next'], .pagination .next").length > 0;
-      hasMore = nextPage;
+      const hasNextPage = $("a.next, .woocommerce-pagination a.next").length > 0;
+      hasMore = hasNextPage;
       page++;
-      await delay(500);
+      await delay(600);
     } catch (err) {
-      logger.warn({ err, categoryUrl, page }, "Error scraping Thot category page");
+      logger.warn({ err, categoryUrl, page }, "Thot: error scraping page");
       hasMore = false;
     }
   }
@@ -62,21 +62,29 @@ async function scrapeCategory(
 async function getCategories(): Promise<{ name: string; url: string }[]> {
   try {
     const $ = await fetchHtml(BASE_URL);
-    const categories: { name: string; url: string }[] = [];
+    const categories = new Map<string, string>();
 
-    $("#category, .category-sub-menu, #top-menu, .top-menu").find("a").each((_, el) => {
+    $("a[href*='/categoria-producto/']").each((_, el) => {
       const href = $(el).attr("href") || "";
-      const name = $(el).text().trim();
-      if (href && name && href.includes(BASE_URL) && !href.includes("#")) {
-        categories.push({ name, url: href });
+      const rawName = $(el).text().trim();
+      // Only accept absolute URLs with base domain, no HTML in name, reasonable length
+      if (
+        href.startsWith(`${BASE_URL}/categoria-producto/`) &&
+        rawName.length > 1 &&
+        rawName.length < 80 &&
+        !rawName.includes("<") &&
+        !categories.has(href)
+      ) {
+        categories.set(href, rawName);
       }
     });
 
-    return categories.length > 0
-      ? categories
-      : [{ name: "Computacion", url: `${BASE_URL}/3-computacion` }];
-  } catch {
-    return [{ name: "Computacion", url: `${BASE_URL}/3-computacion` }];
+    const result = Array.from(categories.entries()).map(([url, name]) => ({ url, name }));
+    logger.info({ count: result.length }, "Thot: valid categories found");
+    return result.length > 0 ? result : [{ name: "Computacion", url: `${BASE_URL}/categoria-producto/` }];
+  } catch (err) {
+    logger.warn({ err }, "Thot: failed to get categories");
+    return [{ name: "Computacion", url: `${BASE_URL}/categoria-producto/` }];
   }
 }
 
@@ -84,15 +92,23 @@ export const thotScraper: StoreScraper = {
   storeSlug: "thot",
   async scrape(): Promise<ScrapedProduct[]> {
     const categories = await getCategories();
+    logger.info({ count: categories.length }, "Thot: categories found");
     const all: ScrapedProduct[] = [];
+    const seen = new Set<string>();
 
     for (const cat of categories) {
-      logger.info({ category: cat.name }, "Thot: scraping category");
+      logger.info({ category: cat.name, url: cat.url }, "Thot: scraping category");
       const products = await scrapeCategory(cat.url, cat.name);
-      all.push(...products);
+      for (const p of products) {
+        if (!seen.has(p.url)) {
+          seen.add(p.url);
+          all.push(p);
+        }
+      }
       await delay(800);
     }
 
+    logger.info({ count: all.length }, "Thot: total products scraped");
     return all;
   },
 };

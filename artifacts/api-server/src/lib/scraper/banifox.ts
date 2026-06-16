@@ -1,4 +1,4 @@
-import { fetchHtml, parsePrice, delay } from "./utils.js";
+import { fetchHtml, delay } from "./utils.js";
 import type { ScrapedProduct, StoreScraper } from "./types.js";
 import { logger } from "../logger.js";
 
@@ -14,10 +14,10 @@ async function scrapeCategory(
 
   while (hasMore && page <= 20) {
     try {
-      const url = page === 1 ? categoryUrl : `${categoryUrl}?p=${page}`;
+      const url = page === 1 ? categoryUrl : `${categoryUrl}pagina-${page}/`;
       const $ = await fetchHtml(url);
 
-      const productEls = $(".product-item-info, .product-items .product-item, li.item.product");
+      const productEls = $("div.listados__productos--item.cont-producto, div.cont-producto");
       if (productEls.length === 0) {
         hasMore = false;
         break;
@@ -25,33 +25,50 @@ async function scrapeCategory(
 
       productEls.each((_, el) => {
         const $el = $(el);
-        const name = $el.find(".product-item-name, .product-name").first().text().trim();
-        const priceStr = $el.find(".price, [data-price-type='finalPrice'] .price").first().text().trim();
-        const oldPriceStr = $el.find("[data-price-type='oldPrice'] .price, .old-price .price").first().text().trim();
-        const href = $el.find("a.product-item-link, a.product-item-photo").first().attr("href") || "";
-        const imgSrc = $el.find("img").first().attr("src") || $el.find("img").first().attr("data-src") || "";
-        const outOfStock = $el.find(".out-of-stock, .unavailable, [class*='out-of-stock']").length > 0;
+        const scriptText = $el.find('script[type="application/ld+json"]').first().html() || "";
+        let name = "";
+        let price: number | null = null;
+        let imageUrl: string | undefined;
 
-        const price = parsePrice(priceStr);
-        if (name && price && price > 0) {
+        try {
+          const data = JSON.parse(scriptText);
+          if (data && data["@type"] === "Product") {
+            name = data.name || "";
+            imageUrl = data.image || undefined;
+            const rawPrice = data.offers?.price;
+            if (rawPrice) {
+              price = parseFloat(String(rawPrice).replace(/[^\d.]/g, ""));
+            }
+          }
+        } catch {
+          name = $el.find("img.img-produto, img.img-producto").first().attr("title") || "";
+          imageUrl = $el.find("img.img-produto, img.img-producto").first().attr("src") || undefined;
+          const priceText = $el.find(".precio-actual, .precio span:not(.precio-anterior)").first().text().trim();
+          price = priceText ? parseFloat(priceText.replace(/[^\d.]/g, "")) : null;
+        }
+
+        const href = $el.find('a[href*="/art-"]').first().attr("href") || "";
+        const outOfStock = $el.find(".sin-stock, .agotado").length > 0;
+
+        if (name && href && price && price > 0) {
           products.push({
             name,
             price,
-            originalPrice: oldPriceStr ? parsePrice(oldPriceStr) ?? undefined : undefined,
             url: href.startsWith("http") ? href : `${BASE_URL}${href}`,
-            imageUrl: imgSrc || undefined,
+            imageUrl,
             categoryName,
             inStock: !outOfStock,
           });
         }
       });
 
-      const nextPageEl = $("a.next, li.pages-item-next a, .pages .action.next");
-      hasMore = nextPageEl.length > 0;
+      const hasNext = $("a[aria-label='Siguiente'], .siguiente, nav a[href*='pagina-']").last().length > 0
+        && $("a[aria-label='Siguiente'], .siguiente").length > 0;
+      hasMore = hasNext;
       page++;
-      await delay(500);
+      await delay(600);
     } catch (err) {
-      logger.warn({ err, categoryUrl, page }, "Error scraping Banifox category page");
+      logger.warn({ err, categoryUrl, page }, "Banifox: error scraping page");
       hasMore = false;
     }
   }
@@ -62,23 +79,28 @@ async function scrapeCategory(
 async function getCategories(): Promise<{ name: string; url: string }[]> {
   try {
     const $ = await fetchHtml(BASE_URL);
-    const categories: { name: string; url: string }[] = [];
-    const seen = new Set<string>();
+    const categories = new Map<string, string>();
 
-    $("nav .nav-item, .navigation li.level0").each((_, el) => {
-      const href = $(el).find("a").first().attr("href") || "";
-      const name = $(el).find("a").first().text().trim();
-      if (href && name && !seen.has(href) && !href.includes("#")) {
-        seen.add(href);
-        categories.push({ name, url: href });
+    $("a[href]").each((_, el) => {
+      const href = $(el).attr("href") || "";
+      const name = $(el).text().trim();
+      if (
+        href.startsWith("https://www.banifox.com/") &&
+        /\/n[12]-\d+\/$/.test(href) &&
+        name.length > 2 &&
+        !href.includes("buscar") &&
+        !href.includes("favoritos")
+      ) {
+        categories.set(href, name);
       }
     });
 
-    return categories.length > 0
-      ? categories
-      : [{ name: "Informatica", url: `${BASE_URL}/informatica` }];
-  } catch {
-    return [{ name: "Informatica", url: `${BASE_URL}/informatica` }];
+    const result = Array.from(categories.entries()).map(([url, name]) => ({ url, name }));
+    logger.info({ count: result.length }, "Banifox: categories found");
+    return result.length > 0 ? result : [{ name: "Componentes", url: `${BASE_URL}/componentes/n1-1/` }];
+  } catch (err) {
+    logger.warn({ err }, "Banifox: failed to get categories");
+    return [{ name: "Componentes", url: `${BASE_URL}/componentes/n1-1/` }];
   }
 }
 
@@ -87,14 +109,21 @@ export const banifoxScraper: StoreScraper = {
   async scrape(): Promise<ScrapedProduct[]> {
     const categories = await getCategories();
     const all: ScrapedProduct[] = [];
+    const seen = new Set<string>();
 
     for (const cat of categories) {
-      logger.info({ category: cat.name }, "Banifox: scraping category");
+      logger.info({ category: cat.name, url: cat.url }, "Banifox: scraping category");
       const products = await scrapeCategory(cat.url, cat.name);
-      all.push(...products);
+      for (const p of products) {
+        if (!seen.has(p.url)) {
+          seen.add(p.url);
+          all.push(p);
+        }
+      }
       await delay(800);
     }
 
+    logger.info({ count: all.length }, "Banifox: total products scraped");
     return all;
   },
 };
