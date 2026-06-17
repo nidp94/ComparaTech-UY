@@ -1,4 +1,4 @@
-import { fetchHtml, delay } from "./utils.js";
+import { fetchHtml, parsePrice, delay } from "./utils.js";
 import type { ScrapedProduct, StoreScraper } from "./types.js";
 import { logger } from "../logger.js";
 
@@ -37,14 +37,16 @@ async function scrapeCategory(
             imageUrl = data.image || undefined;
             const rawPrice = data.offers?.price;
             if (rawPrice) {
-              price = parseFloat(String(rawPrice).replace(/[^\d.]/g, ""));
+              price = typeof rawPrice === "number"
+                ? rawPrice
+                : parsePrice(String(rawPrice));
             }
           }
         } catch {
           name = $el.find("img.img-produto, img.img-producto").first().attr("title") || "";
           imageUrl = $el.find("img.img-produto, img.img-producto").first().attr("src") || undefined;
           const priceText = $el.find(".precio-actual, .precio span:not(.precio-anterior)").first().text().trim();
-          price = priceText ? parseFloat(priceText.replace(/[^\d.]/g, "")) : null;
+          price = priceText ? parsePrice(priceText) : null;
         }
 
         const href = $el.find('a[href*="/art-"]').first().attr("href") || "";
