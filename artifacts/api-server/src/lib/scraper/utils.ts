@@ -14,16 +14,64 @@ export async function fetchHtml(url: string): Promise<cheerio.CheerioAPI> {
   return cheerio.load(response.data);
 }
 
+/**
+ * Parses a price string that may use Spanish (dot=thousands, comma=decimal)
+ * or English (comma=thousands, dot=decimal) number formatting.
+ *
+ * Examples:
+ *   "142,00"    → 142      (comma = decimal)
+ *   "1.420,00"  → 1420     (dot = thousands, comma = decimal)
+ *   "1,402"     → 1402     (comma = thousands, 3 digits after)
+ *   "1,420.00"  → 1420     (comma = thousands, dot = decimal)
+ *   "499"       → 499
+ *   "USD 499"   → 499
+ */
 export function parsePrice(priceStr: string): number | null {
   if (!priceStr) return null;
-  const cleaned = priceStr.replace(/[^\d,\.]/g, "").replace(",", ".");
-  const parts = cleaned.split(".");
+
+  const raw = priceStr.replace(/[^\d,\.]/g, "");
+  if (!raw || !/\d/.test(raw)) return null;
+
+  const hasDot = raw.includes(".");
+  const hasComma = raw.includes(",");
+
   let normalized: string;
-  if (parts.length > 2) {
-    normalized = parts.slice(0, -1).join("") + "." + parts[parts.length - 1];
+
+  if (hasDot && hasComma) {
+    const lastDot = raw.lastIndexOf(".");
+    const lastComma = raw.lastIndexOf(",");
+    if (lastDot > lastComma) {
+      // "1,420.00" — comma=thousands, dot=decimal
+      normalized = raw.replace(/,/g, "");
+    } else {
+      // "1.420,00" — dot=thousands, comma=decimal
+      normalized = raw.replace(/\./g, "").replace(",", ".");
+    }
+  } else if (hasComma) {
+    const parts = raw.split(",");
+    if (parts.length === 2 && parts[1].length === 3) {
+      // "1,402" — comma is thousands separator
+      normalized = raw.replace(",", "");
+    } else {
+      // "142,00" — comma is decimal separator
+      normalized = raw.replace(",", ".");
+    }
+  } else if (hasDot) {
+    const parts = raw.split(".");
+    if (parts.length > 2) {
+      // "1.234.567" — all dots are thousands separators
+      normalized = parts.join("");
+    } else if (parts.length === 2 && parts[1].length === 3) {
+      // "1.402" — dot is thousands separator (Spanish)
+      normalized = parts.join("");
+    } else {
+      // "142.00" or "1.5" — dot is decimal
+      normalized = raw;
+    }
   } else {
-    normalized = cleaned;
+    normalized = raw;
   }
+
   const num = parseFloat(normalized);
   return isNaN(num) ? null : num;
 }

@@ -5,22 +5,21 @@ import { logger } from "../logger.js";
 const BASE_URL = "https://www.pccompu.com.uy";
 
 const CATEGORY_URLS = [
-  { name: "Procesadores AMD", url: `${BASE_URL}/catalogo/componentes/procesadores-amd/` },
-  { name: "Procesadores Intel", url: `${BASE_URL}/catalogo/componentes/procesadores-intel/` },
-  { name: "Memorias RAM PC", url: `${BASE_URL}/catalogo/componentes/memoria-ram/memorias-ram-para-pc/` },
-  { name: "Memorias RAM Notebook", url: `${BASE_URL}/catalogo/componentes/memoria-ram/memoria-ram-para-notebooks/` },
-  { name: "Discos Solidos SSD", url: `${BASE_URL}/catalogo/componentes/almacenamiento/discos-solidos-ssd-y-m2/` },
-  { name: "Discos HDD", url: `${BASE_URL}/catalogo/componentes/almacenamiento/discos-duros-hdd/` },
+  { name: "Procesadores", url: `${BASE_URL}/catalogo/componentes/procesadores/` },
   { name: "Placas de Video", url: `${BASE_URL}/catalogo/componentes/tarjetas-de-video/` },
-  { name: "Motherboard AMD", url: `${BASE_URL}/catalogo/componentes/motherboard/motherboard-para-amd/` },
-  { name: "Motherboard Intel", url: `${BASE_URL}/catalogo/componentes/motherboard/motherboard-para-intel/` },
-  { name: "Fuentes PC", url: `${BASE_URL}/catalogo/componentes/fuentes-ups-y-reguladores/fuentes-para-pc/` },
+  { name: "Memorias RAM", url: `${BASE_URL}/catalogo/componentes/memoria-ram/` },
+  { name: "Almacenamiento", url: `${BASE_URL}/catalogo/componentes/almacenamiento/` },
+  { name: "Motherboards", url: `${BASE_URL}/catalogo/componentes/motherboard/` },
+  { name: "Fuentes", url: `${BASE_URL}/catalogo/componentes/fuentes-ups-y-reguladores/` },
   { name: "Gabinetes", url: `${BASE_URL}/catalogo/componentes/gabinetes/` },
-  { name: "Coolers CPU", url: `${BASE_URL}/catalogo/componentes/refrigeracion-y-coolers/coolers-para-cpu/` },
+  { name: "Coolers", url: `${BASE_URL}/catalogo/componentes/refrigeracion-y-coolers/` },
   { name: "Computadoras", url: `${BASE_URL}/catalogo/computadoras/` },
-  { name: "Notebooks Nuevas", url: `${BASE_URL}/catalogo/notebooks/notebooks-nuevas/` },
   { name: "Monitores", url: `${BASE_URL}/catalogo/monitores/` },
+  { name: "Perifericos", url: `${BASE_URL}/catalogo/perifericos/` },
   { name: "Accesorios", url: `${BASE_URL}/catalogo/accesorios/` },
+  { name: "Conectividad", url: `${BASE_URL}/catalogo/conectividad/` },
+  { name: "Impresion", url: `${BASE_URL}/catalogo/impresion/` },
+  { name: "Sillas", url: `${BASE_URL}/catalogo/sillas-y-mobiliario/` },
 ];
 
 async function scrapeCategory(
@@ -36,48 +35,33 @@ async function scrapeCategory(
       const url = page === 1 ? categoryUrl : `${categoryUrl}?pag=${page}`;
       const $ = await fetchHtml(url);
 
-      const productEls = $("div.producto, article.producto, div[class*='producto-item'], div.item-producto");
-      
+      const productEls = $("article.prod_item");
       if (productEls.length === 0) {
-        const allLinks = $("a[href*='/catalogo/'][href*='-']");
-        if (allLinks.length > 0) {
-          allLinks.each((_, el) => {
-            const href = $(el).attr("href") || "";
-            if (href.split("/").length > 5) {
-              const name = $(el).text().trim() || $(el).find("img").attr("alt") || "";
-              const imgSrc = $(el).find("img").first().attr("src") || "";
-              if (name && href) {
-                products.push({
-                  name,
-                  price: 0,
-                  url: href.startsWith("http") ? href : `${BASE_URL}${href}`,
-                  imageUrl: imgSrc ? (imgSrc.startsWith("http") ? imgSrc : `${BASE_URL}${imgSrc}`) : undefined,
-                  categoryName,
-                  inStock: true,
-                });
-              }
-            }
-          });
-        }
         hasMore = false;
         break;
       }
 
       productEls.each((_, el) => {
         const $el = $(el);
-        const name = $el.find("h2, h3, .nombre, .titulo, .pad15").first().text().trim()
-          || $el.find("img").first().attr("alt") || "";
-        const href = $el.find("a[href*='/catalogo/']").first().attr("href")
-          || $el.closest("a[href*='/catalogo/']").attr("href") || "";
-        const imgSrc = $el.find("img").first().attr("src") || "";
-        const priceText = $el.find(".precio, .price, [class*='precio']").first().text().trim();
-        const outOfStock = $el.find(".agotado, .sin-stock, .no-disponible").length > 0;
 
-        const price = priceText ? parsePrice(priceText) : null;
-        if (name && href) {
+        const name = $el.find("span[itemprop='name']").first().text().trim();
+        const href = $el.find("div.foto a[href*='/catalogo/']").first().attr("href") || "";
+        const imgSrc =
+          $el.find("div.foto img[itemprop='image']").first().attr("src") ||
+          $el.find("div.foto img").first().attr("src") ||
+          "";
+
+        // Price is stored as a clean integer in the `content` attribute
+        const priceContent = $el.find("span.pprecio[itemprop='price']").first().attr("content");
+        const priceText = priceContent || $el.find("span.pprecio").first().text().trim();
+        const price = parsePrice(priceText);
+
+        const outOfStock = $el.find(".especiales .enstock").length === 0;
+
+        if (name && href && price && price > 0) {
           products.push({
             name,
-            price: price && price > 0 ? price : 0,
+            price,
             url: href.startsWith("http") ? href : `${BASE_URL}${href}`,
             imageUrl: imgSrc ? (imgSrc.startsWith("http") ? imgSrc : `${BASE_URL}${imgSrc}`) : undefined,
             categoryName,
@@ -86,17 +70,20 @@ async function scrapeCategory(
         }
       });
 
-      const hasNext = $("a[href*='pag='], .siguiente, a.next").length > 0;
-      hasMore = hasNext;
-      page++;
-      await delay(600);
+      // Stop if fewer products than a full page (no next page)
+      if (productEls.length < 20) {
+        hasMore = false;
+      } else {
+        page++;
+        await delay(600);
+      }
     } catch (err) {
       logger.warn({ err, categoryUrl, page }, "PCCompu: error scraping page");
       hasMore = false;
     }
   }
 
-  return products.filter((p) => p.name.length > 0);
+  return products;
 }
 
 export const pccompuScraper: StoreScraper = {
@@ -111,7 +98,7 @@ export const pccompuScraper: StoreScraper = {
       for (const p of products) {
         if (!seen.has(p.url)) {
           seen.add(p.url);
-          if (p.price > 0) all.push(p);
+          all.push(p);
         }
       }
       await delay(800);
