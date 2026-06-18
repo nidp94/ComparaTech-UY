@@ -50,23 +50,34 @@ router.get("/products", async (req, res): Promise<void> => {
     filterStoreId !== undefined ? eq(priceListingsTable.storeId, filterStoreId) : undefined
   );
 
+  // First subquery: aggregate min/max price and listing count per product
   const subquery = db
     .select({
       productId: priceListingsTable.productId,
       minPrice: sql<number>`MIN(CAST(${priceListingsTable.price} AS NUMERIC))`.as("min_price"),
       maxPrice: sql<number>`MAX(CAST(${priceListingsTable.price} AS NUMERIC))`.as("max_price"),
       listingCount: sql<number>`COUNT(*)`.as("listing_count"),
-      bestStoreId: sql<number>`(
-        SELECT store_id FROM price_listings pl2
-        WHERE pl2.product_id = ${priceListingsTable.productId}
-        ORDER BY CAST(pl2.price AS NUMERIC) ASC
-        LIMIT 1
-      )`.as("best_store_id"),
     })
     .from(priceListingsTable)
     .where(listingWhere)
     .groupBy(priceListingsTable.productId)
     .as("price_agg");
+
+  // Second subquery: for each product, find the store_id with the lowest price
+  // Uses DISTINCT ON (PostgreSQL) to pick exactly one store per product
+  const bestStoreSubquery = db
+    .selectDistinctOn([priceListingsTable.productId], {
+      productId: priceListingsTable.productId,
+      storeId: priceListingsTable.storeId,
+    })
+    .from(priceListingsTable)
+    .where(listingWhere)
+    .orderBy(
+      priceListingsTable.productId,
+      asc(sql`CAST(${priceListingsTable.price} AS NUMERIC)`),
+      asc(priceListingsTable.storeId)
+    )
+    .as("best_store_agg");
 
   const conditions = [];
 
@@ -109,11 +120,12 @@ router.get("/products", async (req, res): Promise<void> => {
       minPrice: subquery.minPrice,
       maxPrice: subquery.maxPrice,
       listingCount: subquery.listingCount,
-      bestStoreId: subquery.bestStoreId,
+      bestStoreId: bestStoreSubquery.storeId,
     })
     .from(productsTable)
     .innerJoin(subquery, eq(productsTable.id, subquery.productId))
     .innerJoin(categoriesTable, eq(productsTable.categoryId, categoriesTable.id))
+    .leftJoin(bestStoreSubquery, eq(productsTable.id, bestStoreSubquery.productId))
     .where(baseWhere)
     .orderBy(getOrderBy())
     .limit(limit)
