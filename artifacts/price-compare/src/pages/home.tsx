@@ -35,7 +35,7 @@ export default function Home() {
             Compará precios de tecnología
           </h1>
           <p className="text-muted-foreground text-lg max-w-xl mx-auto">
-            Buscá en {stats?.totalStores ?? 4} tiendas de Uruguay al mismo tiempo y encontrá el mejor precio.
+            Buscá el mejor precio de tecnología en Uruguay.
           </p>
         </div>
 
