@@ -7,7 +7,7 @@ import {
   scrapeJobsTable,
   priceListingsTable,
 } from "@workspace/db";
-import { eq, sql, desc } from "drizzle-orm";
+import { eq, sql, desc, asc, inArray } from "drizzle-orm";
 
 const router: IRouter = Router();
 
@@ -23,7 +23,7 @@ router.get("/stats/summary", async (_req, res): Promise<void> => {
       }),
     ]);
 
-  const subquery = db
+  const priceAgg = db
     .select({
       productId: priceListingsTable.productId,
       minPrice: sql<number>`MIN(CAST(${priceListingsTable.price} AS NUMERIC))`.as("min_price"),
@@ -34,6 +34,20 @@ router.get("/stats/summary", async (_req, res): Promise<void> => {
     .groupBy(priceListingsTable.productId)
     .as("price_agg");
 
+  // Pick the store with the lowest price per product using DISTINCT ON
+  const bestStoreAgg = db
+    .selectDistinctOn([priceListingsTable.productId], {
+      productId: priceListingsTable.productId,
+      storeId: priceListingsTable.storeId,
+    })
+    .from(priceListingsTable)
+    .orderBy(
+      priceListingsTable.productId,
+      asc(sql`CAST(${priceListingsTable.price} AS NUMERIC)`),
+      asc(priceListingsTable.storeId)
+    )
+    .as("best_store_agg");
+
   const cheapest = await db
     .select({
       id: productsTable.id,
@@ -41,15 +55,28 @@ router.get("/stats/summary", async (_req, res): Promise<void> => {
       categoryId: productsTable.categoryId,
       categoryName: categoriesTable.name,
       imageUrl: productsTable.imageUrl,
-      minPrice: subquery.minPrice,
-      maxPrice: subquery.maxPrice,
-      listingCount: subquery.listingCount,
+      minPrice: priceAgg.minPrice,
+      maxPrice: priceAgg.maxPrice,
+      listingCount: priceAgg.listingCount,
+      bestStoreId: bestStoreAgg.storeId,
     })
     .from(productsTable)
-    .innerJoin(subquery, eq(productsTable.id, subquery.productId))
+    .innerJoin(priceAgg, eq(productsTable.id, priceAgg.productId))
     .innerJoin(categoriesTable, eq(productsTable.categoryId, categoriesTable.id))
-    .orderBy(subquery.minPrice)
+    .leftJoin(bestStoreAgg, eq(productsTable.id, bestStoreAgg.productId))
+    .orderBy(asc(priceAgg.minPrice))
     .limit(6);
+
+  // Resolve store names in one query
+  const storeIds = cheapest.map((p) => p.bestStoreId).filter(Boolean) as number[];
+  const storeMap: Record<number, { slug: string; name: string }> = {};
+  if (storeIds.length > 0) {
+    const stores = await db
+      .select({ id: storesTable.id, slug: storesTable.slug, name: storesTable.name })
+      .from(storesTable)
+      .where(inArray(storesTable.id, storeIds));
+    for (const s of stores) storeMap[s.id] = s;
+  }
 
   res.json({
     totalProducts: Number(productsRow.count),
@@ -65,8 +92,8 @@ router.get("/stats/summary", async (_req, res): Promise<void> => {
       minPrice: p.minPrice ?? null,
       maxPrice: p.maxPrice ?? null,
       listingCount: Number(p.listingCount),
-      bestStoreSlug: null,
-      bestStoreName: null,
+      bestStoreSlug: p.bestStoreId ? (storeMap[p.bestStoreId]?.slug ?? null) : null,
+      bestStoreName: p.bestStoreId ? (storeMap[p.bestStoreId]?.name ?? null) : null,
     })),
   });
 });

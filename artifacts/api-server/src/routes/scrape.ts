@@ -1,8 +1,7 @@
 import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
 import { scrapeJobsTable, scrapeStoreResultsTable, storesTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
-import { desc } from "drizzle-orm";
+import { eq, desc } from "drizzle-orm";
 import { runScrape, isScrapeRunning } from "../lib/scraper/runner.js";
 import { TriggerScrapeBody } from "@workspace/api-zod";
 import { logger } from "../lib/logger.js";
@@ -59,13 +58,16 @@ router.get("/scrape/status", async (_req, res): Promise<void> => {
 
 router.post("/scrape/trigger", async (req, res): Promise<void> => {
   if (isScrapeRunning()) {
-    res.status(409).json({ error: "Scrape already running" });
+    res.status(409).json({ error: "Ya hay un scrape en curso" });
     return;
   }
 
   const parsed = TriggerScrapeBody.safeParse(req.body ?? {});
   const storeSlug = parsed.success ? parsed.data.storeSlug : undefined;
 
+  // Start the scrape in the background only after validating nothing is running.
+  // We respond 202 immediately so the client can start polling /scrape/status.
+  // Errors during the run are persisted to the DB and visible via that endpoint.
   res.status(202).json({
     id: 0,
     status: "running",
@@ -77,7 +79,7 @@ router.post("/scrape/trigger", async (req, res): Promise<void> => {
   });
 
   runScrape(storeSlug).catch((err) => {
-    logger.error({ err }, "Background scrape failed");
+    logger.error({ err }, "Background scrape failed unexpectedly");
   });
 });
 
