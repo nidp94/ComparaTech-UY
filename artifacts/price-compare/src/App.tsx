@@ -11,6 +11,7 @@ import ProductDetail from "@/pages/product-detail";
 import Compare from "@/pages/compare";
 import Stores from "@/pages/stores";
 import Admin from "@/pages/admin";
+import AdminLogin from "@/pages/admin-login";
 
 const queryClient = new QueryClient();
 
@@ -23,6 +24,7 @@ function Router() {
         <Route path="/product/:id" component={ProductDetail} />
         <Route path="/compare" component={Compare} />
         <Route path="/stores" component={Stores} />
+        <Route path="/admin/login" component={AdminLogin} />
         <Route path="/admin/scrape" component={Admin} />
         <Route component={NotFound} />
       </Switch>

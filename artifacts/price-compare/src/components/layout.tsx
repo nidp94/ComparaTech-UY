@@ -28,7 +28,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <div className="container mx-auto flex h-14 items-center px-4 gap-6">
           <Link href="/" className="flex items-center gap-2 font-bold text-lg text-primary tracking-tight">
             <Activity className="h-5 w-5" />
-            TechPrecio UY
+            ComparaTech UY
           </Link>
 
           <nav className="flex items-center gap-4 text-sm font-medium text-muted-foreground flex-1">

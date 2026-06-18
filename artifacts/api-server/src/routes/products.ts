@@ -6,7 +6,7 @@ import {
   priceListingsTable,
   storesTable,
 } from "@workspace/db";
-import { eq, sql, ilike, and, inArray } from "drizzle-orm";
+import { eq, sql, ilike, and, inArray, asc, desc } from "drizzle-orm";
 import {
   ListProductsQueryParams,
   GetProductParams,
@@ -35,6 +35,21 @@ router.get("/products", async (req, res): Promise<void> => {
 
   const offset = (page - 1) * limit;
 
+  // Resolve store slug → ID for filtering
+  let filterStoreId: number | undefined;
+  if (store) {
+    const storeRow = await db.query.storesTable.findFirst({
+      where: eq(storesTable.slug, store),
+    });
+    filterStoreId = storeRow?.id;
+  }
+
+  // Build listing-level WHERE (store + inStock filters)
+  const listingWhere = and(
+    inStockOnly ? eq(priceListingsTable.inStock, true) : undefined,
+    filterStoreId !== undefined ? eq(priceListingsTable.storeId, filterStoreId) : undefined
+  );
+
   const subquery = db
     .select({
       productId: priceListingsTable.productId,
@@ -49,13 +64,11 @@ router.get("/products", async (req, res): Promise<void> => {
       )`.as("best_store_id"),
     })
     .from(priceListingsTable)
-    .where(
-      inStockOnly ? eq(priceListingsTable.inStock, true) : undefined
-    )
+    .where(listingWhere)
     .groupBy(priceListingsTable.productId)
     .as("price_agg");
 
-  let conditions = [];
+  const conditions = [];
 
   if (category) {
     const cat = await db.query.categoriesTable.findFirst({
@@ -78,7 +91,15 @@ router.get("/products", async (req, res): Promise<void> => {
     .innerJoin(subquery, eq(productsTable.id, subquery.productId))
     .where(baseWhere);
 
-  let query = db
+  // Build ORDER BY
+  const getOrderBy = () => {
+    if (sortBy === "minPrice") return sortOrder === "desc" ? desc(subquery.minPrice) : asc(subquery.minPrice);
+    if (sortBy === "maxPrice") return sortOrder === "desc" ? desc(subquery.maxPrice) : asc(subquery.maxPrice);
+    if (sortBy === "priceCount") return sortOrder === "desc" ? desc(subquery.listingCount) : asc(subquery.listingCount);
+    return sortOrder === "desc" ? desc(productsTable.name) : asc(productsTable.name);
+  };
+
+  const rows = await db
     .select({
       id: productsTable.id,
       name: productsTable.name,
@@ -94,10 +115,9 @@ router.get("/products", async (req, res): Promise<void> => {
     .innerJoin(subquery, eq(productsTable.id, subquery.productId))
     .innerJoin(categoriesTable, eq(productsTable.categoryId, categoriesTable.id))
     .where(baseWhere)
+    .orderBy(getOrderBy())
     .limit(limit)
     .offset(offset);
-
-  const rows = await query;
 
   const storeIds = rows.map((r) => r.bestStoreId).filter(Boolean) as number[];
   const storeMap: Record<number, { slug: string; name: string }> = {};
