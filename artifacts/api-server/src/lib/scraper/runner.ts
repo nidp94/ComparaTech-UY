@@ -4,6 +4,7 @@ import {
   categoriesTable,
   productsTable,
   priceListingsTable,
+  priceHistoryTable,
   scrapeJobsTable,
   scrapeStoreResultsTable,
 } from "@workspace/db";
@@ -165,6 +166,15 @@ export async function runScrape(storeSlug?: string): Promise<number> {
             scrapedAt: new Date(),
           });
         }
+
+        // Always record a history entry for every scrape
+        await db.insert(priceHistoryTable).values({
+          productId: product.id,
+          storeId: store.id,
+          price: item.price.toString(),
+          inStock: item.inStock,
+          scrapedAt: new Date(),
+        });
 
         storeProductCount++;
       }

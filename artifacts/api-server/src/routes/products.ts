@@ -4,6 +4,7 @@ import {
   productsTable,
   categoriesTable,
   priceListingsTable,
+  priceHistoryTable,
   storesTable,
 } from "@workspace/db";
 import { eq, sql, ilike, and, inArray, asc, desc } from "drizzle-orm";
@@ -245,5 +246,43 @@ async function getProductDetail(id: number) {
     })),
   };
 }
+
+router.get("/products/:id/price-history", async (req, res): Promise<void> => {
+  const id = parseInt(req.params.id, 10);
+  if (isNaN(id)) {
+    res.status(400).json({ error: "ID inválido" });
+    return;
+  }
+
+  const rows = await db
+    .select({
+      storeId: priceHistoryTable.storeId,
+      storeName: storesTable.name,
+      storeSlug: storesTable.slug,
+      price: priceHistoryTable.price,
+      inStock: priceHistoryTable.inStock,
+      scrapedAt: priceHistoryTable.scrapedAt,
+    })
+    .from(priceHistoryTable)
+    .innerJoin(storesTable, eq(priceHistoryTable.storeId, storesTable.id))
+    .where(eq(priceHistoryTable.productId, id))
+    .orderBy(asc(priceHistoryTable.scrapedAt));
+
+  // All-time minimum price across all stores
+  const allPrices = rows.map((r) => parseFloat(r.price));
+  const allTimeMin = allPrices.length > 0 ? Math.min(...allPrices) : null;
+
+  res.json({
+    history: rows.map((r) => ({
+      storeId: r.storeId,
+      storeName: r.storeName,
+      storeSlug: r.storeSlug,
+      price: parseFloat(r.price),
+      inStock: r.inStock,
+      scrapedAt: r.scrapedAt.toISOString(),
+    })),
+    allTimeMin,
+  });
+});
 
 export default router;
