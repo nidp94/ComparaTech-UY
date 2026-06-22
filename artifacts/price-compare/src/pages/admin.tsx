@@ -89,7 +89,7 @@ function ScrapePanel() {
 
   const handleTrigger = () => {
     const body = selectedSlug === "__all__" ? {} : { storeSlug: selectedSlug };
-    triggerScrape.mutate(body, {
+    triggerScrape.mutate({ data: body }, {
       onSuccess: () => {
         const label = selectedSlug === "__all__"
           ? "todas las tiendas"
