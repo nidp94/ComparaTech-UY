@@ -9,7 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Play, RotateCcw, AlertTriangle, CheckCircle2, Clock, LogOut, Plus, Pencil, Trash2, X, Check, Loader2, ExternalLink } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Play, RotateCcw, AlertTriangle, CheckCircle2, Clock, LogOut, Plus, Pencil, Trash2, X, Check, Loader2, ExternalLink, KeyRound, UserPlus, ShieldCheck, ShieldOff, Eye, EyeOff } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -22,6 +23,14 @@ interface AdminStore {
   productCount: number;
   lastScrapedAt: string | null;
   createdAt: string;
+}
+
+interface AdminUser {
+  id: number;
+  username: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 function useAdminStores() {
@@ -39,13 +48,34 @@ function useAdminStores() {
   }, []);
 
   useEffect(() => { fetch_(); }, [fetch_]);
-
   return { stores, loading, refetch: fetch_ };
 }
+
+function useAdminUsers() {
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const fetch_ = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/admin/users", { credentials: "include" });
+      if (res.ok) setUsers(await res.json());
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { fetch_(); }, [fetch_]);
+  return { users, loading, refetch: fetch_ };
+}
+
+// ─── Scrape Panel ─────────────────────────────────────────────────────────────
 
 function ScrapePanel() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { stores } = useAdminStores();
+  const [selectedSlug, setSelectedSlug] = useState<string>("__all__");
 
   const { data: status, isLoading } = useGetScrapeStatus({
     query: {
@@ -58,33 +88,56 @@ function ScrapePanel() {
   const triggerScrape = useTriggerScrape();
 
   const handleTrigger = () => {
-    triggerScrape.mutate(
-      {},
-      {
-        onSuccess: () => {
-          toast({ title: "Scrape iniciado", description: "El proceso de recolección de precios ha comenzado." });
-          queryClient.invalidateQueries({ queryKey: getGetScrapeStatusQueryKey() });
-        },
-        onError: () => {
-          toast({ title: "Error", description: "No se pudo iniciar el scrape.", variant: "destructive" });
-        },
-      }
-    );
+    const body = selectedSlug === "__all__" ? {} : { storeSlug: selectedSlug };
+    triggerScrape.mutate(body, {
+      onSuccess: () => {
+        const label = selectedSlug === "__all__"
+          ? "todas las tiendas"
+          : stores.find((s) => s.slug === selectedSlug)?.name ?? selectedSlug;
+        toast({ title: "Scrape iniciado", description: `Recolectando precios de ${label}.` });
+        queryClient.invalidateQueries({ queryKey: getGetScrapeStatusQueryKey() });
+      },
+      onError: () => {
+        toast({ title: "Error", description: "No se pudo iniciar el scrape.", variant: "destructive" });
+      },
+    });
   };
 
   const isRunning = status?.status === "running" || status?.status === "pending";
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-end">
-        <Button onClick={handleTrigger} disabled={isRunning || triggerScrape.isPending} size="lg">
-          {isRunning || triggerScrape.isPending ? (
-            <><RotateCcw className="mr-2 h-4 w-4 animate-spin" /> Procesando...</>
-          ) : (
-            <><Play className="mr-2 h-4 w-4" /> Iniciar Scrape Total</>
-          )}
-        </Button>
-      </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>Iniciar Scrape</CardTitle>
+          <CardDescription>Seleccioná una tienda específica o ejecutá todas a la vez.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="flex flex-col sm:flex-row gap-3 items-end">
+            <div className="flex-1 space-y-1">
+              <Label>Tienda</Label>
+              <Select value={selectedSlug} onValueChange={setSelectedSlug} disabled={isRunning || triggerScrape.isPending}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Seleccioná una tienda..." />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all__">🌐 Todas las tiendas</SelectItem>
+                  {stores.map((s) => (
+                    <SelectItem key={s.slug} value={s.slug}>{s.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <Button onClick={handleTrigger} disabled={isRunning || triggerScrape.isPending} size="lg" className="shrink-0">
+              {isRunning || triggerScrape.isPending ? (
+                <><RotateCcw className="mr-2 h-4 w-4 animate-spin" /> Procesando...</>
+              ) : (
+                <><Play className="mr-2 h-4 w-4" /> Iniciar</>
+              )}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -169,6 +222,8 @@ function ScrapePanel() {
     </div>
   );
 }
+
+// ─── Stores Panel ─────────────────────────────────────────────────────────────
 
 function StoresPanel() {
   const { toast } = useToast();
@@ -404,6 +459,313 @@ function StoresPanel() {
   );
 }
 
+// ─── Users Panel ─────────────────────────────────────────────────────────────
+
+function UsersPanel() {
+  const { toast } = useToast();
+  const { users, loading, refetch } = useAdminUsers();
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [addForm, setAddForm] = useState({ username: "", password: "", confirm: "" });
+  const [showAddPass, setShowAddPass] = useState(false);
+
+  // Per-user reset password state
+  const [resetId, setResetId] = useState<number | null>(null);
+  const [resetForm, setResetForm] = useState({ password: "", confirm: "" });
+  const [showResetPass, setShowResetPass] = useState(false);
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (addForm.password !== addForm.confirm) {
+      toast({ title: "Error", description: "Las contraseñas no coinciden.", variant: "destructive" });
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/admin/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ username: addForm.username, password: addForm.password }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        toast({ title: "Usuario creado", description: `${data.username} fue creado correctamente.` });
+        setAddForm({ username: "", password: "", confirm: "" });
+        setShowAddForm(false);
+        refetch();
+      } else {
+        toast({ title: "Error", description: data.error ?? "No se pudo crear el usuario.", variant: "destructive" });
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResetPassword = async (id: number) => {
+    if (resetForm.password !== resetForm.confirm) {
+      toast({ title: "Error", description: "Las contraseñas no coinciden.", variant: "destructive" });
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch(`/api/admin/users/${id}/password`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ password: resetForm.password }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        toast({ title: "Contraseña actualizada" });
+        setResetId(null);
+        setResetForm({ password: "", confirm: "" });
+      } else {
+        toast({ title: "Error", description: data.error ?? "No se pudo actualizar la contraseña.", variant: "destructive" });
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleToggleStatus = async (user: AdminUser) => {
+    const res = await fetch(`/api/admin/users/${user.id}/status`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ isActive: !user.isActive }),
+    });
+    if (res.ok) {
+      toast({ title: user.isActive ? "Usuario desactivado" : "Usuario activado" });
+      refetch();
+    } else {
+      toast({ title: "Error", description: "No se pudo cambiar el estado.", variant: "destructive" });
+    }
+  };
+
+  const handleDelete = async (user: AdminUser) => {
+    if (!confirm(`¿Eliminar el usuario "${user.username}"? Esta acción no se puede deshacer.`)) return;
+    const res = await fetch(`/api/admin/users/${user.id}`, {
+      method: "DELETE",
+      credentials: "include",
+    });
+    if (res.ok) {
+      toast({ title: "Usuario eliminado" });
+      refetch();
+    } else {
+      toast({ title: "Error", description: "No se pudo eliminar el usuario.", variant: "destructive" });
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex justify-end">
+        <Button onClick={() => setShowAddForm((v) => !v)} variant={showAddForm ? "outline" : "default"}>
+          {showAddForm ? <><X className="mr-2 h-4 w-4" /> Cancelar</> : <><UserPlus className="mr-2 h-4 w-4" /> Nuevo Usuario</>}
+        </Button>
+      </div>
+
+      {showAddForm && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Nuevo Usuario Admin</CardTitle>
+            <CardDescription>El usuario tendrá acceso completo al panel de administración.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleAdd} className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="space-y-1">
+                <Label htmlFor="new-username">Usuario</Label>
+                <Input
+                  id="new-username"
+                  value={addForm.username}
+                  onChange={(e) => setAddForm((f) => ({ ...f, username: e.target.value }))}
+                  placeholder="nombre.usuario"
+                  required
+                  disabled={submitting}
+                  autoComplete="off"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="new-password">Contraseña</Label>
+                <div className="relative">
+                  <Input
+                    id="new-password"
+                    type={showAddPass ? "text" : "password"}
+                    value={addForm.password}
+                    onChange={(e) => setAddForm((f) => ({ ...f, password: e.target.value }))}
+                    placeholder="Mínimo 8 caracteres"
+                    required
+                    minLength={8}
+                    disabled={submitting}
+                    autoComplete="new-password"
+                    className="pr-10"
+                  />
+                  <button type="button" onClick={() => setShowAddPass((v) => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+                    {showAddPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="new-confirm">Confirmar Contraseña</Label>
+                <Input
+                  id="new-confirm"
+                  type={showAddPass ? "text" : "password"}
+                  value={addForm.confirm}
+                  onChange={(e) => setAddForm((f) => ({ ...f, confirm: e.target.value }))}
+                  placeholder="Repetí la contraseña"
+                  required
+                  disabled={submitting}
+                  autoComplete="new-password"
+                />
+              </div>
+              <div className="md:col-span-3 flex justify-end">
+                <Button type="submit" disabled={submitting}>
+                  {submitting ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Creando...</> : "Crear Usuario"}
+                </Button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Usuarios Administradores</CardTitle>
+          <CardDescription>Usuarios con acceso al panel de administración</CardDescription>
+        </CardHeader>
+        <CardContent className="p-0">
+          {loading ? (
+            <div className="p-6 space-y-3">
+              {[1, 2].map((i) => <Skeleton key={i} className="h-12 w-full" />)}
+            </div>
+          ) : users.length === 0 ? (
+            <div className="p-8 text-center text-muted-foreground text-sm">
+              No hay usuarios en la base de datos. El acceso se hace mediante las variables de entorno <code className="font-mono bg-muted px-1 rounded">ADMIN_USERNAME</code> / <code className="font-mono bg-muted px-1 rounded">ADMIN_PASSWORD</code>.
+            </div>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/50">
+                  <TableHead>Usuario</TableHead>
+                  <TableHead>Estado</TableHead>
+                  <TableHead>Creado</TableHead>
+                  <TableHead className="text-right">Acciones</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {users.map((user) => (
+                  <>
+                    <TableRow key={user.id}>
+                      <TableCell className="font-medium font-mono">{user.username}</TableCell>
+                      <TableCell>
+                        <Badge variant={user.isActive ? "default" : "secondary"}>
+                          {user.isActive ? "Activo" : "Inactivo"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-sm text-muted-foreground">
+                        {new Date(user.createdAt).toLocaleDateString("es-UY")}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex justify-end gap-1">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-8 gap-1.5 text-xs"
+                            onClick={() => {
+                              if (resetId === user.id) {
+                                setResetId(null);
+                                setResetForm({ password: "", confirm: "" });
+                              } else {
+                                setResetId(user.id);
+                                setResetForm({ password: "", confirm: "" });
+                              }
+                            }}
+                          >
+                            <KeyRound className="h-3.5 w-3.5" />
+                            Contraseña
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-8 w-8"
+                            title={user.isActive ? "Desactivar" : "Activar"}
+                            onClick={() => handleToggleStatus(user)}
+                          >
+                            {user.isActive ? <ShieldOff className="h-4 w-4 text-muted-foreground" /> : <ShieldCheck className="h-4 w-4 text-emerald-600" />}
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-8 w-8 text-destructive hover:text-destructive"
+                            onClick={() => handleDelete(user)}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                    {resetId === user.id && (
+                      <TableRow key={`reset-${user.id}`} className="bg-muted/30">
+                        <TableCell colSpan={4} className="py-3 px-4">
+                          <div className="flex flex-col sm:flex-row gap-3 items-end">
+                            <div className="flex-1 space-y-1">
+                              <Label className="text-xs">Nueva contraseña para <span className="font-mono">{user.username}</span></Label>
+                              <div className="relative">
+                                <Input
+                                  type={showResetPass ? "text" : "password"}
+                                  value={resetForm.password}
+                                  onChange={(e) => setResetForm((f) => ({ ...f, password: e.target.value }))}
+                                  placeholder="Mínimo 8 caracteres"
+                                  minLength={8}
+                                  className="h-8 text-sm pr-10"
+                                  autoComplete="new-password"
+                                />
+                                <button type="button" onClick={() => setShowResetPass((v) => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+                                  {showResetPass ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                                </button>
+                              </div>
+                            </div>
+                            <div className="flex-1 space-y-1">
+                              <Label className="text-xs">Confirmar</Label>
+                              <Input
+                                type={showResetPass ? "text" : "password"}
+                                value={resetForm.confirm}
+                                onChange={(e) => setResetForm((f) => ({ ...f, confirm: e.target.value }))}
+                                placeholder="Repetí la contraseña"
+                                className="h-8 text-sm"
+                                autoComplete="new-password"
+                              />
+                            </div>
+                            <div className="flex gap-2 shrink-0">
+                              <Button
+                                size="sm"
+                                onClick={() => handleResetPassword(user.id)}
+                                disabled={submitting || !resetForm.password || resetForm.password.length < 8}
+                              >
+                                {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5 mr-1" />}
+                                Guardar
+                              </Button>
+                              <Button size="sm" variant="ghost" onClick={() => { setResetId(null); setResetForm({ password: "", confirm: "" }); }}>
+                                <X className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+// ─── Main Admin Page ──────────────────────────────────────────────────────────
+
 export default function Admin() {
   const [, navigate] = useLocation();
   const { user, isLoading: authLoading, isAuthenticated, logout } = useAuth();
@@ -437,9 +799,10 @@ export default function Admin() {
       </div>
 
       <Tabs defaultValue="scrape">
-        <TabsList className="grid w-full grid-cols-2 max-w-xs">
+        <TabsList className="grid w-full grid-cols-3 max-w-sm">
           <TabsTrigger value="scrape">Scrape</TabsTrigger>
           <TabsTrigger value="stores">Tiendas</TabsTrigger>
+          <TabsTrigger value="users">Usuarios</TabsTrigger>
         </TabsList>
 
         <TabsContent value="scrape" className="mt-6">
@@ -448,6 +811,10 @@ export default function Admin() {
 
         <TabsContent value="stores" className="mt-6">
           <StoresPanel />
+        </TabsContent>
+
+        <TabsContent value="users" className="mt-6">
+          <UsersPanel />
         </TabsContent>
       </Tabs>
     </div>
